@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Stämme Online-Planer</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.28.0/dist/supabase.min.js"></script>
+<style>
+body{font-family:Arial,sans-serif;background:#1e1e1e;color:white;padding:20px;}
+.container{display:flex;gap:40px;}
+textarea{width:250px;height:150px;}
+button{padding:8px;margin-top:10px;cursor:pointer;}
+h2,h3{margin-bottom:10px;}
+#targetsList div{margin-bottom:5px;}
+</style>
+</head>
+<body>
+
+<h1>Stämme Online-Planer</h1>
+
+<div>
+Spieler:
+<select id="player">
+<option>BreakingDead</option>
+<option>SpielerX</option>
+<option>SpielerY</option>
+</select>
+</div>
+
+<div class="container">
+<div>
+<h3>Eigene Dörfer</h3>
+<textarea id="villages" placeholder="500|500&#10;501|498"></textarea>
+<button onclick="saveVillages()">Speichern</button>
+</div>
+
+<div>
+<h3>Gegnerdörfer</h3>
+<textarea id="targetsInput" placeholder="361|479&#10;359|482"></textarea>
+<br>
+<button onclick="saveTargets()">Ziele speichern</button>
+<div id="targetsList"></div>
+</div>
+</div>
+
+<h3>Statistik</h3>
+<div id="stats"></div>
+
+<h3>Angriffs-Log</h3>
+<ul id="log"></ul>
+
+<button onclick="openSelected()">Ausgewählte Angriffe öffnen</button>
+
+<script>
+// ======= Supabase Setup =======
+const SUPABASE_URL = "DEINE_SUPABASE_URL";
+const SUPABASE_ANON_KEY = "DEIN_ANON_KEY";
+const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// ======= Stammdörfer =======
+async function saveVillages(){
+  const player=document.getElementById("player").value;
+  const villages=document.getElementById("villages").value.split("\n");
+  
+  // alte Dörfer löschen
+  await supabase.from('villages').delete().eq('player',player);
+  
+  // neue speichern
+  for(const v of villages){
+    if(v.trim()!=""){
+      await supabase.from('villages').insert([{player:player, coords:v.trim()}]);
+    }
+  }
+  alert("Dörfer gespeichert!");
+}
+
+// ======= Gegnerdörfer =======
+async function saveTargets(){
+  const targets=document.getElementById("targetsInput").value.split("\n");
+  
+  for(const t of targets){
+    if(t.trim()!=""){
+      await supabase.from('targets').upsert([{coords:t.trim()}]);
+    }
+  }
+  loadTargets();
+}
+
+// ======= Ziele laden =======
+async function loadTargets(){
+  const {data: targets, error} = await supabase.from('targets').select('*');
+  const list=document.getElementById("targetsList");
+  list.innerHTML="";
+  
+  targets.forEach(t=>{
+    const cb=document.createElement("input");
+    cb.type="checkbox";
+    cb.value=t.coords;
+    cb.checked = t.attacked;
+    cb.id="cb_"+t.coords.replace("|","_");
+    
+    const label=document.createElement("label");
+    label.htmlFor=cb.id;
+    label.innerText=" "+t.coords;
+    
+    const div=document.createElement("div");
+    div.appendChild(cb);
+    div.appendChild(label);
+    list.appendChild(div);
+  });
+  
+  updateStats();
+  updateLog();
+}
+
+// ======= Angriffe markieren =======
+async function openSelected(){
+  const player=document.getElementById("player").value;
+  const villagesText=document.getElementById("villages").value.split("\n");
+  const checked=document.querySelectorAll("#targetsList input:checked");
+  
+  for(const c of checked){
+    const target=c.value;
+    
+    // Angriffstabs öffnen
+    for(const v of villagesText){
+      const coords=target.split("|");
+      const url="https://de251.die-staemme.de/game.php?village="+v+"&screen=place&x="+coords[0]+"&y="+coords[1];
+      window.open(url,"_blank");
+    }
+    
+    // Datenbank aktualisieren
+    await supabase.from('targets').update({attacked:true,attacked_by:player,attacked_at:new Date().toISOString()}).eq('coords',target);
+    await supabase.from('attacks').insert([{player:player,target_coords:target}]);
+    
+    c.checked=false;
+  }
+  
+  loadTargets();
+}
+
+// ======= Statistik + Log =======
+async function updateStats(){
+  const {data: attacks} = await supabase.from('attacks').select('*');
+  const statsDiv=document.getElementById("stats");
+  statsDiv.innerHTML="";
+  
+  const statsMap={};
+  attacks.forEach(a=>{
+    statsMap[a.player] = (statsMap[a.player]||0)+1;
+  });
+  
+  for(const p in statsMap){
+    statsDiv.innerHTML+=p+": "+statsMap[p]+" Angriffe<br>";
+  }
+}
+
+async function updateLog(){
+  const {data: attacks} = await supabase.from('attacks').select('*').order('time',{ascending:true});
+  const log=document.getElementById("log");
+  log.innerHTML="";
+  attacks.forEach(a=>{
+    log.innerHTML+="<li>"+a.player+" → "+a.target_coords+" @ "+new Date(a.time).toLocaleString()+"</li>";
+  });
+}
+
+// initial
+loadTargets();
+setInterval(()=>{loadTargets()},5000); // alle 5s automatisch aktualisieren
+</script>
+</body>
+</html>
